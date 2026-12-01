@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>RemoteHostsManager</AssemblyName>
+    <RootNamespace>RemoteHosts</RootNamespace>
+    <AssemblyTitle>Remote Hosts Manager</AssemblyTitle>
+    <Product>Remote Hosts Manager</Product>
+    <Description>局域网远程设备管理器</Description>
+    <ApplicationIcon>assets\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <LangVersion>latest</LangVersion>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <!-- 不生成 <exe>.config（只有 supportedRuntime，我们的 exe 不需要） -->
+    <GenerateSupportedRuntime>false</GenerateSupportedRuntime>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <InformationalVersion>dev</InformationalVersion>
+  </PropertyGroup>
+
+  <!-- light：与 full 共用同一套 UI/逻辑，仅定义 LIGHT、跳过安装器 -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Light'">
+    <DefineConstants>$(DefineConstants);LIGHT</DefineConstants>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'LightDebug'">
+    <DefineConstants>$(DefineConstants);LIGHT</DefineConstants>
+    <Optimize>false</Optimize>
+    <DebugSymbols>true</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.Windows.Forms" />
+    <Resource Include="assets\app.ico" />
+  </ItemGroup>
+
+  <!-- legacy 只是归档，不参与编译 -->
+  <ItemGroup>
+    <Compile Remove="legacy\**" />
+    <Page Remove="legacy\**" />
+    <Resource Remove="legacy\**" />
+    <None Remove="legacy\**" />
+  </ItemGroup>
+
+</Project>

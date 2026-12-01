@@ -1,0 +1,43 @@
+<Window x:Class="RemoteHosts.DeviceEditWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="编辑设备" Width="500" Height="330"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="{DynamicResource PageBg}" FontFamily="Microsoft YaHei UI" FontSize="13">
+    <Grid Margin="24">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="110" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="名称" Style="{StaticResource KeyText}" VerticalAlignment="Center" />
+        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Margin="0,4" Height="28" VerticalContentAlignment="Center" />
+
+        <TextBlock Grid.Row="1" Grid.Column="0" Text="主机名 / FQDN" Style="{StaticResource KeyText}" VerticalAlignment="Center" />
+        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Hostname, UpdateSourceTrigger=PropertyChanged}" Margin="0,4" Height="28" VerticalContentAlignment="Center" />
+
+        <TextBlock Grid.Row="2" Grid.Column="0" Text="别名（hosts）" Style="{StaticResource KeyText}" VerticalAlignment="Center" />
+        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Extra, UpdateSourceTrigger=PropertyChanged}" Margin="0,4" Height="28" VerticalContentAlignment="Center"
+                 ToolTip="设备级共享：多个别名用逗号或空格分隔，不能混用" />
+
+        <CheckBox Grid.Row="3" Grid.Column="1" Content="启用（参与 hosts 自动更新）" IsChecked="{Binding Enabled}" Margin="0,10,0,0" />
+
+        <TextBlock Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="2" Text="{Binding ErrorText}"
+                   Foreground="{DynamicResource Danger}" TextWrapping="Wrap" Margin="0,12,0,0" VerticalAlignment="Top" />
+
+        <StackPanel Grid.Row="5" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal"
+                    HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button Content="确定" Style="{StaticResource PrimaryButton}" Width="90"
+                    IsEnabled="{Binding IsValid}" Click="Ok_Click" Margin="0,0,10,0" />
+            <Button Content="取消" Style="{StaticResource SecondaryButton}" Width="90" Click="Cancel_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

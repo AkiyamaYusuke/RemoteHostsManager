@@ -1,22 +1,21 @@
 ﻿param(
     # ================== 参数说明（按位置传递） ==================
-    # 参数 1（Position 0）: 版本类型，可选 light | full | all，默认 light
+    # 参数 1（Position 0）: 版本类型，可选 light | full | all，默认 full
     # 参数 2（Position 1）: 构建配置，可选 release | debug，默认 release
     #
-    # 用法示例：
-    #   build.ps1                     -> light + release
-    #   build.ps1 light               -> 轻量版 + release
-    #   build.ps1 full                -> 完整版 + release
-    #   build.ps1 all                 -> 两个版本都编
-    #   build.ps1 light debug         -> 轻量版 + 调试构建
+    # light：与 full 同一套 WPF 代码，便携运行（不弹安装器）
+    # full ：同一套代码，双击进入安装/更新界面
     #
-    # cmd 里通过 build.cmd 调用（.ps1 没有文件关联）：
-    #   build.cmd light
-    #   build.cmd light debug
+    # 用法示例：
+    #   build.ps1                     -> full + release
+    #   build.ps1 light               -> 便携版 + release
+    #   build.ps1 full                -> 安装版 + release
+    #   build.ps1 all                 -> 两个都编
+    #   build.ps1 light debug         -> 便携版 + 调试构建
     # ==========================================================
     [Parameter(Position = 0)]
     [ValidateSet('light', 'full', 'all')]
-    [string]$Version = 'light',
+    [string]$Version = 'full',
 
     [Parameter(Position = 1)]
     [ValidateSet('release', 'debug')]
@@ -24,24 +23,13 @@
 )
 
 # ============================================================
-# Remote Hosts Manager 构建脚本
+# Remote Hosts Manager 构建脚本（根目录唯一的 RemoteHostsManager.csproj）
 #
-# 位置参数：
-#   第 1 个：版本类型  light（默认）| full | all
-#   第 2 个：构建配置  release（默认）| debug
+# 输出（都在根目录 dist\）：
+#   RemoteHostsManager-v<版本>.exe           安装版（默认）
+#   RemoteHostsManager-portable-v<版本>.exe  便携版（light 参数）
 #
-# 用法：
-#   build.ps1                     -> light + release
-#   build.ps1 light               -> 轻量版 + release
-#   build.ps1 full                -> 完整版 + release
-#   build.ps1 all                 -> 两个版本都编
-#   build.ps1 light debug         -> 轻量版 + 调试构建
-#
-# 在 cmd 中：build.cmd light / build.cmd light debug / build.cmd all
-#
-# 输出：
-#   light\dist\RemoteHostsManager.exe
-#   full\dist\RemoteHostsManager.exe   （实现后）
+# 依赖：.NET SDK（dotnet build）或 Visual Studio 的 MSBuild
 # ============================================================
 
 $ErrorActionPreference = 'Stop'
@@ -73,11 +61,9 @@ function Get-BuildVersion {
     if ($dateCfg) { $date = $dateCfg } else { $date = Get-Date -Format 'yyyyMMdd' }
 
     if ($seqCfg) {
-        # 手动指定序号
         if ($seqCfg -match '^\d+$') { $seq = '{0:D2}' -f [int]$seqCfg } else { $seq = $seqCfg }
     }
     else {
-        # 留空：取 Git 提交数（至少 1），可复现且不产生额外文件
         $seqNum = 1
         try {
             $git = Get-Command git -ErrorAction SilentlyContinue
@@ -102,111 +88,109 @@ function Get-BuildVersion {
 
 $buildVersion = Get-BuildVersion
 
-# 动态定位 .NET Framework 自带的 csc，不写死盘符
-$fwDir = [System.Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
-$csc = Join-Path $fwDir 'csc.exe'
-if (-not (Test-Path $csc)) {
-    $fwDir = Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319'
-    $csc = Join-Path $fwDir 'csc.exe'
-}
-if (-not (Test-Path $csc)) { throw "找不到 csc.exe（.NET Framework 可能未安装）" }
-$winforms = Join-Path $fwDir 'System.Windows.Forms.dll'
-$drawing  = Join-Path $fwDir 'System.Drawing.dll'
-foreach ($dll in @($winforms, $drawing)) {
-    if (-not (Test-Path $dll)) { throw "找不到程序集：$dll" }
-}
-
-function Build-One([string]$name) {
-    $proj   = Join-Path $root $name
-    $src    = Join-Path $proj 'src'
-    $dist   = Join-Path $proj 'dist'
-    $assets = Join-Path $proj 'assets'
-    $cs     = Join-Path $src 'Launcher.cs'
-
-    if (-not (Test-Path $cs)) {
-        Write-Output "[$name] 尚未实现（缺少 $cs），跳过。"
-        return
+# 把编译产物移动到 dist 下的带版本号文件名；同名覆盖，失败重试
+function Move-Artifact([string]$source, [string]$target) {
+    for ($i = 0; $i -lt 5; $i++) {
+        try {
+            Move-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop
+            return $true
+        } catch {
+            try {
+                Copy-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop
+                Remove-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue
+                return $true
+            } catch {
+                Start-Sleep -Milliseconds 800
+            }
+        }
     }
+    return $false
+}
+
+function Build-App([string]$flavor) {
+    $projDir = $root
+    $csproj  = Join-Path $projDir 'RemoteHostsManager.csproj'
+    $dist    = Join-Path $root 'dist'
+    if (-not (Test-Path $csproj)) { throw "[$flavor] 找不到项目文件：$csproj" }
 
     New-Item -ItemType Directory -Force -Path $dist | Out-Null
 
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $proj 'tools\make-icon.ps1')
-    if ($LASTEXITCODE -ne 0) { throw "[$name] 图标生成失败" }
-    $ico = Join-Path $assets 'app.ico'
-    if (-not (Test-Path $ico)) { throw "[$name] 找不到图标：$ico" }
+    # 清理旧固定名/旧版命名；保留 logs 和新命名的历史版本
+    foreach ($pat in @('RemoteHostsManager.exe', 'RemoteHostsManager.exe.config',
+                       'RemoteHostsManager-full-v*.exe', 'RemoteHostsManager-light-v*.exe')) {
+        Get-ChildItem -Path $dist -Filter $pat -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+    }
 
-    # csc 按 ANSI 读源码；先转 UTF-8 BOM
-    $text = [System.IO.File]::ReadAllText($cs, (New-Object System.Text.UTF8Encoding($false)))
-    [System.IO.File]::WriteAllText($cs, $text, (New-Object System.Text.UTF8Encoding($true)))
-
-    $out = Join-Path $dist 'RemoteHostsManager.exe'
-
-    # 生成版本信息（写入 exe 的文件/产品属性）
-    $objDir = Join-Path $proj 'obj'
-    New-Item -ItemType Directory -Force -Path $objDir | Out-Null
-    $verCs = Join-Path $objDir 'VersionInfo.cs'
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $projDir 'tools\make-icon.ps1')
+    if ($LASTEXITCODE -ne 0) { throw "[$flavor] 图标生成失败" }
 
     $numeric = $buildVersion.SemVer
     if ($numeric -notmatch '^\d+\.\d+\.\d+$') { $numeric = '1.0.0' }
     $fileVer = "$numeric.0"
 
-    $vi = @"
-using System.Reflection;
-[assembly: AssemblyVersion("$fileVer")]
-[assembly: AssemblyFileVersion("$fileVer")]
-[assembly: AssemblyInformationalVersion("$($buildVersion.Full)")]
-[assembly: AssemblyProduct("Remote Hosts Manager")]
-[assembly: AssemblyTitle("Remote Hosts Manager")]
-[assembly: AssemblyDescription("局域网远程设备管理器")]
-"@
-    [System.IO.File]::WriteAllText($verCs, $vi, (New-Object System.Text.UTF8Encoding($true)))
-
-    $cscArgs = @(
-        '/nologo',
-        '/target:winexe',
-        '/platform:anycpu',
-        "/out:$out",
-        "/win32manifest:$(Join-Path $src 'app.manifest')",
-        "/win32icon:$ico",
-        "/r:$winforms",
-        "/r:$drawing",
-        "/resource:$(Join-Path $src 'update-hosts.ps1'),update-hosts.ps1",
-        "/resource:$(Join-Path $src 'register-task.ps1'),register-task.ps1",
-        "/resource:$(Join-Path $src 'status.ps1'),status.ps1",
-        "/resource:$(Join-Path $src 'discover.ps1'),discover.ps1",
-        "/resource:$(Join-Path $src 'ssh-alias.ps1'),ssh-alias.ps1",
-        "/resource:$(Join-Path $src 'details.ps1'),details.ps1",
-        "/resource:$ico,app.ico"
-    )
-    if ($mode -eq 'debug') {
-        $cscArgs += '/debug+'
-        $cscArgs += '/optimize-'
-    } else {
-        $cscArgs += '/optimize+'
+    if ($flavor -eq 'light') {
+        $config = if ($mode -eq 'debug') { 'LightDebug' } else { 'Light' }
     }
-    $cscArgs += $cs
-    $cscArgs += $verCs
+    else {
+        $config = if ($mode -eq 'debug') { 'Debug' } else { 'Release' }
+    }
 
-    & $csc @cscArgs
-    if ($LASTEXITCODE -ne 0) { throw "[$name] 编译失败（退出码 $LASTEXITCODE）" }
+    $stage = Join-Path $projDir ("obj\stage-" + $flavor)
+    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-    # release 构建不需要调试符号，顺手清理 debug 遗留的 .pdb
+    $props = @(
+        "-p:Version=$($buildVersion.SemVer)",
+        "-p:AssemblyVersion=$fileVer",
+        "-p:FileVersion=$fileVer",
+        "-p:InformationalVersion=$($buildVersion.Full)",
+        "-p:OutputPath=$stage\"
+    )
+
+    $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+    if ($dotnet) {
+        & $dotnet.Source build $csproj -c $config --nologo -v:minimal @props
+        if ($LASTEXITCODE -ne 0) { throw "[$flavor] 编译失败（退出码 $LASTEXITCODE）" }
+    }
+    else {
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+        $msbuild = $null
+        if (Test-Path $vswhere) {
+            $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' 2>$null | Select-Object -First 1
+        }
+        if (-not $msbuild -or -not (Test-Path $msbuild)) {
+            throw "[$flavor] 找不到 dotnet 或 MSBuild，请安装 .NET SDK（https://dotnet.microsoft.com/download）"
+        }
+        & $msbuild $csproj /t:Rebuild "/p:Configuration=$config" /nologo /v:m @props
+        if ($LASTEXITCODE -ne 0) { throw "[$flavor] 编译失败（退出码 $LASTEXITCODE）" }
+    }
+
+    $out = Join-Path $stage 'RemoteHostsManager.exe'
+    if (-not (Test-Path $out)) { throw "[$flavor] 编译完成但找不到输出：$out" }
+
+    $fileName = if ($flavor -eq 'light') {
+        "RemoteHostsManager-portable-$($buildVersion.Full).exe"
+    } else {
+        "RemoteHostsManager-$($buildVersion.Full).exe"
+    }
+    $versioned = Join-Path $dist $fileName
+    $moved = Move-Artifact $out $versioned
+    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+
     if ($mode -eq 'release') {
         Get-ChildItem -Path $dist -Filter '*.pdb' -ErrorAction SilentlyContinue |
             Remove-Item -Force -ErrorAction SilentlyContinue
     }
 
-    # 额外产出带版本号的文件名，方便 GitHub Release / 打包分发
-    $versioned = Join-Path $dist ("RemoteHostsManager-$($buildVersion.Full).exe")
-    Copy-Item $out $versioned -Force
+    if (-not $moved) { throw "[$flavor] 无法写入产物（可能正在运行）：$versioned" }
 
-    Write-Output "[$name] 已生成（$mode）：$out"
-    Write-Output "[$name] 版本：$($buildVersion.Full)"
-    Write-Output "[$name] 版本副本：$versioned"
+    Write-Output "[$flavor] 已生成（$mode）：$versioned"
+    Write-Output "[$flavor] 版本：$($buildVersion.Full)"
 }
 
 switch ($Version) {
-    'light' { Build-One 'light' }
-    'full'  { Build-One 'full' }
-    'all'   { Build-One 'light'; Build-One 'full' }
+    'light' { Build-App 'light' }
+    'full'  { Build-App 'full' }
+    'all'   { Build-App 'light'; Build-App 'full' }
 }
