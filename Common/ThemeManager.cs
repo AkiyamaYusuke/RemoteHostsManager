@@ -2,7 +2,6 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
-using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace RemoteHosts
@@ -12,9 +11,11 @@ namespace RemoteHosts
     {
         public static event Action ThemeChanged;
 
+        private const int WM_SETTINGCHANGE = 0x001A;
+
         private static string _mode = "system";
         private static bool _appliedDark;
-        private static DispatcherTimer _timer;
+        private static HwndSource _watcher;
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -53,7 +54,7 @@ namespace RemoteHosts
                 else dicts.Insert(0, theme);
 
                 foreach (Window w in Application.Current.Windows) ApplyWindowChrome(w);
-                EnsureTimer();
+                EnsureWatcher();
             }
 
             Action handler = ThemeChanged;
@@ -105,19 +106,36 @@ namespace RemoteHosts
             return false;
         }
 
-        // “跟随系统”时轮询系统主题，变化后自动重应用
-        private static void EnsureTimer()
+        // “跟随系统”时监听 WM_SETTINGCHANGE（lParam = ImmersiveColorSet），系统切换主题后自动重应用
+        private static void EnsureWatcher()
         {
-            if (_timer != null) return;
+            if (_watcher != null) return;
             if (Application.Current == null) return;
 
-            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            _timer.Tick += delegate
+            // 隐藏的顶层窗口：WM_SETTINGCHANGE 是广播消息，只有顶层窗口能收到
+            var parameters = new HwndSourceParameters("RemoteHostsThemeWatcher")
             {
-                if (_mode != "system") return;
-                if (IsSystemDark() != _appliedDark) Apply("system");
+                WindowStyle = 0,
+                Width = 0,
+                Height = 0
             };
-            _timer.Start();
+            _watcher = new HwndSource(parameters);
+            _watcher.AddHook(OnSettingChange);
+        }
+
+        private static IntPtr OnSettingChange(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg != WM_SETTINGCHANGE) return IntPtr.Zero;
+
+            string area = lParam == IntPtr.Zero ? null : Marshal.PtrToStringAuto(lParam);
+            if (area != null &&
+                area != "ImmersiveColorSet" &&
+                area != "Personalize")
+                return IntPtr.Zero;
+
+            if (_mode == "system" && IsSystemDark() != _appliedDark)
+                Apply("system");
+            return IntPtr.Zero;
         }
     }
 }
