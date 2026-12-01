@@ -22,6 +22,12 @@
     <InformationalVersion>dev</InformationalVersion>
   </PropertyGroup>
 
+  <!-- Release：不生成调试信息，避免 exe 内嵌构建机路径 -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
   <!-- light：与 full 共用同一套 UI/逻辑，仅定义 LIGHT、跳过安装器 -->
   <PropertyGroup Condition="'$(Configuration)' == 'Light'">
     <DefineConstants>$(DefineConstants);LIGHT</DefineConstants>
