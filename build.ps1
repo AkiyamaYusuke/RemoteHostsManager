@@ -64,15 +64,20 @@ function Get-BuildVersion {
         if ($seqCfg -match '^\d+$') { $seq = '{0:D2}' -f [int]$seqCfg } else { $seq = $seqCfg }
     }
     else {
+        # 每个版本独立计数：扫描 dist\v<version> 里已有的产物，新版本从 01 开始
         $seqNum = 1
         try {
-            $git = Get-Command git -ErrorAction SilentlyContinue
-            if ($git) {
-                $raw = & $git.Source rev-list --count HEAD 2>$null
-                if ($raw -match '^\d+$') {
-                    $seqNum = [int]$raw
-                    if ($seqNum -lt 1) { $seqNum = 1 }
-                }
+            $versionDir = Join-Path (Join-Path $root 'dist') ('v' + $semver)
+            if (Test-Path -LiteralPath $versionDir) {
+                $max = 0
+                Get-ChildItem -LiteralPath $versionDir -Filter '*.exe' -File -ErrorAction SilentlyContinue |
+                    ForEach-Object {
+                        if ($_.Name -match '-(\d{8})-(\d{2,})\.exe$') {
+                            $n = [int]$matches[2]
+                            if ($n -gt $max) { $max = $n }
+                        }
+                    }
+                $seqNum = $max + 1
             }
         } catch { }
         $seq = '{0:D2}' -f $seqNum
