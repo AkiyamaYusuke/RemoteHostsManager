@@ -13,9 +13,9 @@ rem   build.cmd full            -> 安装版（双击安装/更新）+ release
 rem   build.cmd all             -> 两个版本都编
 rem   build.cmd light debug     -> 便携版 + 调试构建
 rem
-rem 输出：
-rem   dist\RemoteHostsManager-portable-v<版本>.exe   (便携，不安装)
-rem   dist\RemoteHostsManager-v<版本>.exe            (安装版，默认)
+rem 输出（按版本分目录，dist\v<version>\）：
+rem   dist\v<version>\RemoteHostsManager-v<完整版本>.exe           安装版（默认）
+rem   dist\v<version>\RemoteHostsManager-portable-v<完整版本>.exe  便携版
 rem ============================================================
 
 set "VER=%~1"
@@ -34,7 +34,7 @@ if errorlevel 1 (
 
 echo.
 echo BUILD OK
-echo   installer: %~dp0dist\RemoteHostsManager-v*.exe
-echo   portable : %~dp0dist\RemoteHostsManager-portable-v*.exe
+echo   installer: %~dp0dist\v<version>\RemoteHostsManager-v*.exe
+echo   portable : %~dp0dist\v<version>\RemoteHostsManager-portable-v*.exe
 
 if "%~1"=="" pause

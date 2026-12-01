@@ -25,9 +25,9 @@
 # ============================================================
 # Remote Hosts Manager 构建脚本（根目录唯一的 RemoteHostsManager.csproj）
 #
-# 输出（都在根目录 dist\）：
-#   RemoteHostsManager-v<版本>.exe           安装版（默认）
-#   RemoteHostsManager-portable-v<版本>.exe  便携版（light 参数）
+# 输出（按版本分目录，dist\v<version>\）：
+#   dist\v<version>\RemoteHostsManager-v<完整版本>.exe           安装版（默认）
+#   dist\v<version>\RemoteHostsManager-portable-v<完整版本>.exe  便携版（light 参数）
 #
 # 依赖：.NET SDK（dotnet build）或 Visual Studio 的 MSBuild
 # ============================================================
@@ -122,6 +122,10 @@ function Build-App([string]$flavor) {
             Remove-Item -Force -ErrorAction SilentlyContinue
     }
 
+    # 按语义版本分目录：dist\v<version>\（如 dist\v1.0.0\）
+    $outDir = Join-Path $dist ('v' + $buildVersion.SemVer)
+    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $projDir 'tools\make-icon.ps1')
     if ($LASTEXITCODE -ne 0) { throw "[$flavor] 图标生成失败" }
 
@@ -174,7 +178,7 @@ function Build-App([string]$flavor) {
     } else {
         "RemoteHostsManager-$($buildVersion.Full).exe"
     }
-    $versioned = Join-Path $dist $fileName
+    $versioned = Join-Path $outDir $fileName
     $moved = Move-Artifact $out $versioned
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
 

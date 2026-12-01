@@ -15,8 +15,8 @@
 
 | 模式 | 说明 | 产物 |
 |---|---|---|
-| 默认（`full`） | 安装版：双击进入安装/更新界面，注册卸载项 | `dist\RemoteHostsManager-v*.exe` |
-| `light` | 便携版：双击直接运行，不显示安装器 | `dist\RemoteHostsManager-portable-v*.exe` |
+| 默认（`full`） | 安装版：双击进入安装/更新界面，注册卸载项 | `dist\v<version>\RemoteHostsManager-v*.exe` |
+| `light` | 便携版：双击直接运行，不显示安装器 | `dist\v<version>\RemoteHostsManager-portable-v*.exe` |
 
 ```bat
 build.cmd                :: full + release
@@ -29,7 +29,8 @@ build.cmd light debug    :: 调试构建
 - 双击 `build.cmd` 默认编安装版，结束时停在窗口里方便看结果。
 - PowerShell 里可直接传位置参数：`.\build.ps1 light`、`.\build.ps1 light debug`；
   cmd 里不能直接跑 `.ps1`，或用 `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 light`。
-- 产物都在 `dist\`；同一版本重复构建会覆盖同名文件，历史版本保留（计划任务可能仍指向旧文件，启动新 exe 后自动改指）。
+- 产物按版本分目录：`dist\v<version>\`（如 `dist\v1.0.0\`），文件名仍带完整版本号；
+  同一版本重复构建会覆盖同名文件，历史构建保留（计划任务可能仍指向旧文件，启动新 exe 后自动改指）。
 - 依赖 .NET SDK（`dotnet build`）或 Visual Studio 的 MSBuild；运行时不依赖 PowerShell。
   - 安装版使用 `Release` / `Debug` 配置；
   - 便携版使用 `Light` / `LightDebug` 配置（定义 `LIGHT`）。
@@ -49,7 +50,7 @@ RemoteHostsManager/
 ├─ Storage/                     ← devices.tsv 读写与旧格式迁移
 ├─ Common/                      ← ObservableObject、RelayCommand、AppPaths、ThemeManager
 ├─ Converters/  Themes/  assets/  tools/
-└─ dist/                        ← 构建产物
+└─ dist/v<version>/             ← 构建产物（按版本分目录）
 ```
 
 ## 运行与安装
@@ -124,7 +125,7 @@ RemoteHostsManager/
 |------|------|
 | `devices.tsv` | 设备与用户列表（v2：`D` 设备行 + `U` 用户行；旧格式启动时自动迁移并备份为 `.v1.bak`） |
 | `settings.ini` | 更新间隔与触发条件 |
-| `<exe目录>\logs\update-hosts.log` | 运行日志（跟随 exe：dist 运行时即 `dist\logs\`） |
+| `<exe目录>\logs\update-hosts.log` | 运行日志（跟随 exe：`dist\v<version>\` 运行时即 `dist\v<version>\logs\`） |
 
 ## 版本号
 
