@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 
@@ -31,6 +32,12 @@ namespace RemoteHosts
         private bool _taskExists;
         private bool _isTaskDisabled = true;
         private string _lastState = "";
+        private string _inventoryCountText = "";
+        private bool _hasInventory;
+        private bool _inventoryScanning;
+        private bool _inventoryOverlayVisible;
+        private bool _discoverBusy;
+        private bool _inventoryBusy;
         private DeviceViewModel _selectedDevice;
         private SshAccountViewModel _selectedAccount;
 
@@ -40,10 +47,13 @@ namespace RemoteHosts
             _dialogs = dialogs;
 
             Devices = new ObservableCollection<DeviceViewModel>();
+            Inventory = new ObservableCollection<DeviceViewModel>();
             Columns = new TableColumns();
 
             RefreshCommand = new RelayCommand(delegate { Refresh(); });
             DiscoverCommand = new RelayCommand(delegate { Discover(); });
+            InventoryCommand = new RelayCommand(delegate { ScanInventory(); });
+            ClearInventoryCommand = new RelayCommand(delegate { ClearInventory(); });
             AddCommand = new RelayCommand(delegate { AddDevice(); });
             DeleteCommand = new RelayCommand(delegate { DeleteSelectedDevice(); }, delegate { return HasSelection(); });
             EditCommand = new RelayCommand(delegate { EditSelected(); }, delegate { return HasSelection(); });
@@ -72,6 +82,9 @@ namespace RemoteHosts
         }
 
         public ObservableCollection<DeviceViewModel> Devices { get; private set; }
+
+        // 只读设备清单：不写入 devices.tsv，不参与 hosts/SSH/删除等操作
+        public ObservableCollection<DeviceViewModel> Inventory { get; private set; }
         public TableColumns Columns { get; private set; }
 
         // 设备/用户列表重载后触发，界面据此重新计算列宽
@@ -79,6 +92,8 @@ namespace RemoteHosts
 
         public ICommand RefreshCommand { get; private set; }
         public ICommand DiscoverCommand { get; private set; }
+        public ICommand InventoryCommand { get; private set; }
+        public ICommand ClearInventoryCommand { get; private set; }
         public ICommand AddCommand { get; private set; }
         public ICommand DeleteCommand { get; private set; }
         public ICommand EditCommand { get; private set; }
@@ -120,6 +135,28 @@ namespace RemoteHosts
         public string CountText { get { return _countText; } private set { Set(ref _countText, value); } }
         public string LogText { get { return _logText; } private set { Set(ref _logText, value); } }
         public string Message { get { return _message; } private set { Set(ref _message, value); } }
+        public bool HasInventory { get { return _hasInventory; } private set { Set(ref _hasInventory, value); } }
+
+        public bool InventoryScanning
+        {
+            get { return _inventoryScanning; }
+            private set
+            {
+                if (!Set(ref _inventoryScanning, value)) return;
+                Raise("CanClearInventory");
+                UpdateInventoryCount();
+            }
+        }
+
+        public bool CanClearInventory { get { return !_inventoryScanning; } }
+
+        public bool InventoryOverlayVisible
+        {
+            get { return _inventoryOverlayVisible; }
+            private set { Set(ref _inventoryOverlayVisible, value); }
+        }
+
+        public string InventoryCountText { get { return _inventoryCountText; } private set { Set(ref _inventoryCountText, value); } }
         public bool TaskExists { get { return _taskExists; } private set { Set(ref _taskExists, value); } }
         public bool IsTaskDisabled { get { return _isTaskDisabled; } private set { Set(ref _isTaskDisabled, value); } }
 
@@ -220,6 +257,7 @@ namespace RemoteHosts
                                   ?? SelectedDevice.Users.FirstOrDefault();
             }
 
+            RefreshInventory();
             if (LayoutChanged != null) LayoutChanged();
         }
 
@@ -315,58 +353,215 @@ namespace RemoteHosts
         // ------------------------------------------------------------
         // 扫描 / 增删
         // ------------------------------------------------------------
-        private void Discover()
+        private async void Discover()
         {
+            if (_discoverBusy) return;
+            _discoverBusy = true;
+            IScanProgress progress = null;
             try
             {
-                Mouse.OverrideCursor = Cursors.Wait;
-                string outp = _engine.DiscoverLines();
+                progress = _dialogs.ShowScanProgress("扫描设备", "正在探测局域网主机…");
+
+                // 网络扫描放到后台，界面保持动画响应；发现一台就更新一次状态
+                int liveCount = 0;
+                var stream = new Progress<string>(delegate(string line)
+                {
+                    if (string.IsNullOrEmpty(line)) return;
+                    liveCount++;
+                    progress.SetStatus("已发现 " + liveCount + " 台，继续扫描…");
+                });
+                string outp = await Task.Run(() => _engine.DiscoverLines(stream));
+                progress.SetStatus("正在整理结果并检查 SSH 用户…");
+
                 int added = 0;
-                foreach (string line in outp.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+                int refreshed = 0;
+                int addedUsers = 0;
+
+                await Task.Run(delegate
+                {
+                    string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                    var matched = new HashSet<Device>();
+
+                    foreach (string line in outp.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        string[] p = line.Split('\t');
+                        if (p.Length < 3) continue;
+                        string name = p[0].Trim();
+                        string fqdn = p.Length > 1 ? p[1].Trim() : "";
+                        string ip = p.Length > 2 ? p[2].Trim() : "";
+                        string ports = p.Length > 3 ? p[3].Trim() : "";
+                        string mac = p.Length > 4 ? p[4].Trim() : "";
+                        if (string.IsNullOrEmpty(ip)) continue;
+
+                        // 已在列表：刷新设备级动态信息，不重复添加
+                        Device existing = FindDevice(name, fqdn, ip);
+                        if (existing != null)
+                        {
+                            if (!string.IsNullOrWhiteSpace(ip) &&
+                                !string.Equals(existing.LastIp, ip, StringComparison.OrdinalIgnoreCase))
+                                existing.LastIp = ip;
+                            if (!string.IsNullOrWhiteSpace(mac) &&
+                                !string.Equals(existing.Mac, mac, StringComparison.OrdinalIgnoreCase))
+                                existing.Mac = mac;
+                            if (!string.IsNullOrWhiteSpace(ports))
+                                existing.Services = ServicesFromPorts(ports);
+                            if (string.IsNullOrWhiteSpace(existing.Name) && !string.IsNullOrWhiteSpace(name))
+                                existing.Name = name;
+                            if (string.IsNullOrWhiteSpace(existing.Hostname) && !string.IsNullOrWhiteSpace(fqdn))
+                                existing.Hostname = fqdn;
+                            existing.LastSeen = now;
+
+                            if (matched.Add(existing)) refreshed++;
+                            continue;
+                        }
+
+                        Device d = new Device();
+                        d.Enabled = false;
+                        d.Name = name;
+                        d.Hostname = fqdn;
+                        d.LastIp = ip;
+                        d.Mac = mac;
+                        d.Services = ServicesFromPorts(ports);
+                        d.LastResult = "已发现" + (ports.Length > 0 ? " [" + ports.Replace(",", "/") + "]" : "");
+                        d.LastSeen = now;
+                        d.Accounts.Add(new SshAccount
+                        {
+                            User = Environment.UserName,
+                            Alias = UniqueAlias(DeviceStore.DeriveAlias(name))
+                        });
+                        _store.Devices.Add(d);
+                        added++;
+                    }
+
+                    addedUsers = DiscoverSshUsers();
+                    int probedUsers = ProbeUnknownSshUsers();
+
+                    if (added > 0 || refreshed > 0 || addedUsers > 0 || probedUsers > 0)
+                        _store.Save();
+                });
+
+                LoadDevices();
+
+                string summary = "新增 " + added + " 台，列表中已有 " + refreshed +
+                                 " 台未重复添加（已刷新 IP / MAC / 服务 / 时间），新增 " +
+                                 addedUsers + " 个 SSH 用户（默认未勾选，勾选后点「立即更新」）。";
+                Message = "扫描完成：新增 " + added + " 台 / 刷新 " + refreshed +
+                          " 台 / 用户 +" + addedUsers;
+                progress.Complete("扫描完成", summary, true);
+            }
+            catch (Exception ex)
+            {
+                if (progress != null) progress.Complete("扫描失败", ex.Message, false);
+                else _dialogs.ShowError("扫描失败：\r\n" + ex.Message);
+            }
+            finally { _discoverBusy = false; }
+        }
+
+        // 只读设备清单：立即展开面板；扫描到一台就加一行，第一台出现后撤掉覆盖动画
+        private async void ScanInventory()
+        {
+            if (_inventoryBusy) return;
+            _inventoryBusy = true;
+            try
+            {
+                Inventory.Clear();
+                HasInventory = true;
+                InventoryOverlayVisible = true;
+                InventoryScanning = true;
+                Message = "正在扫描局域网设备…";
+
+                string now = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                void AddLine(string line)
                 {
                     string[] p = line.Split('\t');
-                    if (p.Length < 3) continue;
+                    if (p.Length < 3) return;
                     string name = p[0].Trim();
                     string fqdn = p.Length > 1 ? p[1].Trim() : "";
                     string ip = p.Length > 2 ? p[2].Trim() : "";
                     string ports = p.Length > 3 ? p[3].Trim() : "";
                     string mac = p.Length > 4 ? p[4].Trim() : "";
-                    if (string.IsNullOrEmpty(ip)) continue;
-                    if (ExistsDevice(name, fqdn, ip)) continue;
+                    string banner = p.Length > 5 ? p[5].Trim() : "";
+                    if (string.IsNullOrEmpty(ip)) return;
+                    if (!seen.Add(ip)) return;
+
+                    // 清单列出所有 ARP 设备；已管理的只作展示，不再参与管理
+                    Device managed = FindDevice(name, fqdn, ip);
 
                     Device d = new Device();
-                    d.Enabled = false;
+                    d.InventoryOnly = true;
+                    d.Enabled = managed != null && managed.Enabled;
                     d.Name = name;
                     d.Hostname = fqdn;
                     d.LastIp = ip;
                     d.Mac = mac;
                     d.Services = ServicesFromPorts(ports);
-                    d.LastResult = "已发现" + (ports.Length > 0 ? " [" + ports.Replace(",", "/") + "]" : "");
-                    d.LastSeen = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-                    d.Accounts.Add(new SshAccount
-                    {
-                        User = Environment.UserName,
-                        Alias = UniqueAlias(DeviceStore.DeriveAlias(name))
-                    });
-                    _store.Devices.Add(d);
-                    added++;
+                    d.SshBanner = banner;
+                    d.LastResult = managed != null ? "已管理"
+                        : (string.IsNullOrWhiteSpace(ports) ? "仅清单" : "有管理端口");
+                    d.LastSeen = now;
+
+                    Inventory.Add(new DeviceViewModel(d, delegate { }));
+                    InventoryOverlayVisible = false; // 第一台出现后只保留列表，不再盖转圈
+                    UpdateInventoryCount();
                 }
 
-                int addedUsers = DiscoverSshUsers();
-                int probedUsers = ProbeUnknownSshUsers();
+                var stream = new Progress<string>(AddLine);
+                string outp = await Task.Run(() => _engine.InventoryLines(stream));
 
-                if (added > 0 || addedUsers > 0 || probedUsers > 0)
-                {
-                    _store.Save();
-                    LoadDevices();
-                }
-                _dialogs.ShowMessage(
-                    "扫描完成，新发现 " + added + " 台设备、" + addedUsers + " 个 SSH 用户" +
-                    "（默认未勾选，勾选后点「立即更新」）。");
-                Message = "扫描完成，新发现 " + added + " 台设备 / " + addedUsers + " 个用户";
+                // 兜底：补齐可能未被 Progress 投递的行（重复 IP 会自动跳过）
+                foreach (string line in outp.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+                    AddLine(line);
+
+                InventoryOverlayVisible = false;
+                InventoryScanning = false;
+                Message = "设备清单：共 " + Inventory.Count + " 台（只读）";
             }
-            catch (Exception ex) { _dialogs.ShowError("扫描失败：\r\n" + ex.Message); }
-            finally { Mouse.OverrideCursor = null; }
+            catch (Exception ex)
+            {
+                InventoryOverlayVisible = false;
+                InventoryScanning = false;
+                _dialogs.ShowError("设备清单扫描失败：\r\n" + ex.Message);
+            }
+            finally { _inventoryBusy = false; }
+        }
+
+        private void ClearInventory()
+        {
+            if (_inventoryScanning) return;
+            Inventory.Clear();
+            HasInventory = false;
+            UpdateInventoryCount();
+            Message = "已清空设备清单";
+        }
+
+        private void UpdateInventoryCount()
+        {
+            if (InventoryScanning)
+            {
+                InventoryCountText = Inventory.Count == 0
+                    ? "正在扫描…"
+                    : "已发现 " + Inventory.Count + " 台，扫描中…";
+            }
+            else
+            {
+                InventoryCountText = "共 " + Inventory.Count + " 台（只读；已管理设备仅展示）";
+            }
+        }
+
+        // 常规扫描/加载后，刷新清单条目的「已管理」状态；不删除条目，保持完整清单
+        private void RefreshInventory()
+        {
+            foreach (DeviceViewModel inv in Inventory)
+            {
+                Device managed = FindDevice(inv.Name, inv.Hostname, inv.LastIp);
+                inv.Model.Enabled = managed != null && managed.Enabled;
+                inv.Model.LastResult = managed != null ? "已管理"
+                    : (string.IsNullOrWhiteSpace(inv.Model.Services) ? "仅清单" : "有管理端口");
+                inv.RaiseAll();
+            }
+            UpdateInventoryCount();
         }
 
         // 通过已有可用密钥执行只读命令枚举用户，按设备补 SSH 用户行
@@ -858,7 +1053,14 @@ namespace RemoteHosts
                 return;
             }
 
-            if (!vm.HasAnyTrigger())
+            // 只有计划任务相关设置变化时才需要提权；仅改主题不应弹 UAC
+            bool taskChanged =
+                vm.IntervalHours != _settings.IntervalHours ||
+                vm.Boot != _settings.Boot ||
+                vm.Logon != _settings.Logon ||
+                vm.Network != _settings.Network;
+
+            if (taskChanged && !vm.HasAnyTrigger())
             {
                 _dialogs.ShowError("至少保留一个触发条件。");
                 return;
@@ -867,15 +1069,21 @@ namespace RemoteHosts
             vm.ApplyTo(_settings);
             _settings.Save();
 
+            if (!taskChanged)
+            {
+                Message = "设置已保存";
+                return;
+            }
+
             int code = RegisterTaskCore();
             RefreshStatus();
             if (code == 0)
-                _dialogs.ShowMessage("设置已应用，计划任务已重建。");
+                _dialogs.ShowMessage("设置已保存，计划任务已更新。");
             else if (code == -1)
-                _dialogs.ShowError("已取消：应用设置需要管理员权限。");
+                _dialogs.ShowMessage("设置已保存；计划任务更新已取消（需要管理员权限）。");
             else
-                _dialogs.ShowMessage("应用失败，请查看日志。");
-            Message = code == 0 ? "设置已应用" : "应用失败，请查看日志";
+                _dialogs.ShowMessage("设置已保存，但计划任务更新失败，请查看日志。");
+            Message = code == 0 ? "设置已保存" : "设置已保存；计划任务未更新";
         }
 
         private int RegisterTaskCore()
@@ -972,15 +1180,15 @@ namespace RemoteHosts
             return DeviceStore.SplitNames(d.Extra).Any(x => string.Equals(x, name, StringComparison.OrdinalIgnoreCase));
         }
 
-        private bool ExistsDevice(string name, string fqdn, string ip)
+        private Device FindDevice(string name, string fqdn, string ip)
         {
             foreach (Device d in _store.Devices)
             {
-                if (!string.IsNullOrEmpty(fqdn) && string.Equals(d.Hostname, fqdn, StringComparison.OrdinalIgnoreCase)) return true;
-                if (!string.IsNullOrEmpty(ip) && string.Equals(d.LastIp, ip, StringComparison.OrdinalIgnoreCase)) return true;
-                if (!string.IsNullOrEmpty(name) && string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)) return true;
+                if (!string.IsNullOrEmpty(fqdn) && string.Equals(d.Hostname, fqdn, StringComparison.OrdinalIgnoreCase)) return d;
+                if (!string.IsNullOrEmpty(ip) && string.Equals(d.LastIp, ip, StringComparison.OrdinalIgnoreCase)) return d;
+                if (!string.IsNullOrEmpty(name) && string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase)) return d;
             }
-            return false;
+            return null;
         }
 
         private static string ServicesFromPorts(string ports)
@@ -1055,6 +1263,15 @@ namespace RemoteHosts
                               + "  aliases=" + d.Extra + "  " + d.LastResult);
                 foreach (SshAccountViewModel a in d.Users)
                     sb.AppendLine("      user=" + a.User + "  host=" + a.Alias + "  " + a.AuthText);
+            }
+            if (Inventory.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("局域网设备清单（只读，不参与管理）：");
+                foreach (DeviceViewModel d in Inventory)
+                    sb.AppendLine("  " + d.Name + "  " + d.Hostname + "  " + d.LastIp
+                                  + "  mac=" + d.Model.Mac + "  services=" + d.ServicesText
+                                  + "  " + d.InventoryStatusText);
             }
             if (!string.IsNullOrEmpty(LogText)) sb.AppendLine().AppendLine(LogText);
             try { Clipboard.SetText(sb.ToString()); Message = "已复制到剪贴板"; }

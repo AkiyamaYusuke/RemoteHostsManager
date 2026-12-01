@@ -1,0 +1,2 @@
+# Linux 目标机脚本必须保持 LF，否则复制到 Linux 后会出现 /usr/bin/env bash^M
+script/*.sh text eol=lf

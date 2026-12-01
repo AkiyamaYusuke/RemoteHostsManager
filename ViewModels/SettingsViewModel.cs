@@ -66,7 +66,9 @@ namespace RemoteHosts
         public IntervalOption SelectedInterval
         {
             get { return _selectedInterval; }
-            set { Set(ref _selectedInterval, value); }
+            // 窗口关闭时 ComboBox 可能把 SelectedItem 推成 null；忽略它，
+            // 否则 IntervalHours 会变成 0，导致误判为“计划任务设置已修改”并弹 UAC。
+            set { if (value != null) Set(ref _selectedInterval, value); }
         }
 
         public bool Boot { get { return _boot; } set { Set(ref _boot, value); } }

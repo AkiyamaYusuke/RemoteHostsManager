@@ -27,7 +27,7 @@
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,12,0,0">
             <RadioButton Style="{StaticResource ThemeCard}" GroupName="Theme"
-                         IsChecked="{Binding IsThemeLight}">
+                         IsChecked="{Binding IsThemeLight, Mode=TwoWay}">
                 <StackPanel>
                     <TextBlock Text="&#xE706;" FontFamily="Segoe MDL2 Assets" FontSize="20"
                                HorizontalAlignment="Center" />
@@ -35,7 +35,7 @@
                 </StackPanel>
             </RadioButton>
             <RadioButton Style="{StaticResource ThemeCard}" GroupName="Theme"
-                         IsChecked="{Binding IsThemeDark}">
+                         IsChecked="{Binding IsThemeDark, Mode=TwoWay}">
                 <StackPanel>
                     <TextBlock Text="&#xE708;" FontFamily="Segoe MDL2 Assets" FontSize="20"
                                HorizontalAlignment="Center" />
@@ -43,7 +43,7 @@
                 </StackPanel>
             </RadioButton>
             <RadioButton Style="{StaticResource ThemeCard}" GroupName="Theme"
-                         IsChecked="{Binding IsThemeSystem}">
+                         IsChecked="{Binding IsThemeSystem, Mode=TwoWay}">
                 <StackPanel>
                     <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="20"
                                HorizontalAlignment="Center" />
@@ -80,7 +80,7 @@
         </StackPanel>
 
         <TextBlock Grid.Row="6" Margin="80,14,0,0"
-                   Text="至少保留一个触发条件；点确定后会重建计划任务。"
+                   Text="至少保留一个触发条件；只有修改计划任务设置后点确定才会请求管理员权限并重建任务。仅改主题不会弹权限窗口。"
                    Style="{StaticResource KeyText}" TextWrapping="Wrap" VerticalAlignment="Top" />
 
         <StackPanel Grid.Row="7" Orientation="Horizontal" Margin="0,10,0,0">
@@ -136,9 +136,9 @@
             <StackPanel Orientation="Horizontal">
                 <Button Style="{StaticResource PrimaryButton}" Width="150" Command="{Binding UpdateHostsCommand}">
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="White"
+                        <TextBlock Text="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="14"
                                    VerticalAlignment="Center" />
-                        <TextBlock Text="立即更新 hosts" Foreground="White" Margin="6,0,0,0"
+                        <TextBlock Text="立即更新 hosts" Margin="6,0,0,0"
                                    VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>

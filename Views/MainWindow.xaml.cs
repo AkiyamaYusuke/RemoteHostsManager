@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -28,6 +29,13 @@ namespace RemoteHosts
             {
                 _columnsManuallyResized = false;
                 Dispatcher.BeginInvoke(new Action(AutoFitColumns), DispatcherPriority.Background);
+            };
+
+            // 设备清单出现时给它一个可拖动的初始高度；隐藏时收回
+            _vm.PropertyChanged += delegate(object sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == "HasInventory" && InventoryRow != null)
+                    InventoryRow.Height = _vm.HasInventory ? new GridLength(240) : new GridLength(0);
             };
 
             Loaded += MainWindow_Loaded;
@@ -156,8 +164,8 @@ namespace RemoteHosts
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "初始化失败：" + ex.Message, "Remote Hosts Manager",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageDialogWindow.Show(this, "初始化失败：" + ex.Message,
+                    "Remote Hosts Manager", MessageDialogKind.Error, false);
             }
             ClampLogHeight();
             Dispatcher.BeginInvoke(new Action(AutoFitColumns), DispatcherPriority.Background);

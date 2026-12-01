@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace RemoteHosts
@@ -10,6 +11,9 @@ namespace RemoteHosts
         int RegisterTask(string args);
         int UnregisterTask();
         string DiscoverLines();
+        string DiscoverLines(IProgress<string> progress);
+        string InventoryLines();
+        string InventoryLines(IProgress<string> progress);
         int SshAlias(string args);
         string Details(string args);
         List<string> ListSshUsers(string target, string user);

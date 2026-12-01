@@ -8,6 +8,9 @@ namespace RemoteHosts
         public int RegisterTask(string args) { return NativeEngine.RegisterTask(args); }
         public int UnregisterTask() { return NativeEngine.UnregisterTask(); }
         public string DiscoverLines() { return NativeEngine.DiscoverLines(); }
+        public string DiscoverLines(System.IProgress<string> progress) { return NativeEngine.DiscoverLines(progress); }
+        public string InventoryLines() { return NativeEngine.InventoryLines(); }
+        public string InventoryLines(System.IProgress<string> progress) { return NativeEngine.InventoryLines(progress); }
         public int SshAlias(string args) { return NativeEngine.SshAlias(args); }
         public string Details(string args) { return NativeEngine.Details(args); }
         public System.Collections.Generic.List<string> ListSshUsers(string target, string user)

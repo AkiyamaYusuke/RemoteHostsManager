@@ -14,6 +14,7 @@
     <SolidColorBrush x:Key="AccentHover" Color="#60A5FA" />
     <SolidColorBrush x:Key="AccentPress" Color="#2563EB" />
     <SolidColorBrush x:Key="Success" Color="#22C55E" />
+    <SolidColorBrush x:Key="SuccessSurface" Color="#12351F" />
     <SolidColorBrush x:Key="Warning" Color="#F59E0B" />
     <SolidColorBrush x:Key="Danger" Color="#F87171" />
     <SolidColorBrush x:Key="SelectionBg" Color="#1E3A5F" />

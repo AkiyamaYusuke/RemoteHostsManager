@@ -13,6 +13,7 @@
 
     <Window.Resources>
         <local:StateToBrushConverter x:Key="StateToBrush" />
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
         <Style x:Key="CaptionButton" TargetType="Button">
             <Setter Property="Width" Value="44" />
@@ -205,6 +206,8 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition x:Name="InventoryRow" Height="0" />
             </Grid.RowDefinitions>
 
             <Grid Grid.Row="0">
@@ -214,7 +217,11 @@
                                VerticalAlignment="Bottom" Margin="10,0,0,3" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="扫描设备" Style="{StaticResource SmallButton}" Width="92" Command="{Binding DiscoverCommand}" />
+                    <Button Content="扫描设备" Style="{StaticResource SmallButton}" Width="92" Command="{Binding DiscoverCommand}"
+                            ToolTip="发现可管理的设备；已在列表中的设备会刷新 IP / MAC / 服务 / 时间" />
+                    <Button Content="设备清单" Style="{StaticResource SmallButton}" Width="82" Margin="8,0,0,0"
+                            Command="{Binding InventoryCommand}"
+                            ToolTip="只读列出局域网所有设备（含手机/平板），不参与管理" />
                     <Button Content="添加" Style="{StaticResource SmallButton}" Width="70" Margin="8,0,0,0" Command="{Binding AddCommand}" />
                     <Button Content="删除" Style="{StaticResource SmallButton}" Width="70" Margin="8,0,0,0" Command="{Binding DeleteCommand}" />
                     <Button Content="SSH 连接" Style="{StaticResource SmallButton}" Width="92" Margin="8,0,0,0" Command="{Binding SshCommand}" />
@@ -324,7 +331,8 @@
                                                         <ColumnDefinition Width="Auto" />
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
-                                                    <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                                    <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                              IsEnabled="{Binding IsManaged}" VerticalAlignment="Center" />
                                                     <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" Margin="8,0,0,0"
                                                                TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center"
                                                                VerticalAlignment="Center" />
@@ -417,6 +425,95 @@
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
                     </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <!-- 远程设备与设备清单之间可拖动调整高度 -->
+            <GridSplitter Grid.Row="2" Height="8" HorizontalAlignment="Stretch" Background="Transparent"
+                          ResizeBehavior="PreviousAndNext" ResizeDirection="Rows" Cursor="SizeNS"
+                          AutomationProperties.Name="调整设备清单高度"
+                          ToolTip="拖动调整设备清单高度"
+                          Visibility="{Binding HasInventory, Converter={StaticResource BoolToVis}}">
+                <GridSplitter.Template>
+                    <ControlTemplate TargetType="GridSplitter">
+                        <Border Background="Transparent">
+                            <Border Height="1" Margin="0,3" VerticalAlignment="Center"
+                                    Background="{DynamicResource BorderBrush}" />
+                        </Border>
+                    </ControlTemplate>
+                </GridSplitter.Template>
+            </GridSplitter>
+
+            <!-- 只读设备清单：ARP/邻居表里的所有设备（含手机/平板），不参与管理 -->
+            <Border Grid.Row="3" Style="{StaticResource Card}" Padding="0" Margin="0,6,0,0"
+                    Visibility="{Binding HasInventory, Converter={StaticResource BoolToVis}}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="12,8,12,4">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="局域网设备清单" Style="{StaticResource SectionTitle}" />
+                            <TextBlock Text="{Binding InventoryCountText}" Style="{StaticResource KeyText}"
+                                       VerticalAlignment="Bottom" Margin="10,0,0,3" />
+                        </StackPanel>
+                        <Button Content="清空" Style="{StaticResource SmallButton}" Width="70"
+                                HorizontalAlignment="Right" Command="{Binding ClearInventoryCommand}"
+                                IsEnabled="{Binding CanClearInventory}" />
+                    </Grid>
+
+                    <Grid Grid.Row="1" MinHeight="80">
+                        <DataGrid ItemsSource="{Binding Inventory}" IsReadOnly="True" ColumnWidth="Auto"
+                                  MinHeight="80" SelectionUnit="FullRow" SelectionMode="Single">
+                            <DataGrid.CellStyle>
+                                <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+                                    <Setter Property="Padding" Value="6,2" />
+                                </Style>
+                            </DataGrid.CellStyle>
+                            <DataGrid.ColumnHeaderStyle>
+                                <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
+                                    <Setter Property="Padding" Value="6,4" />
+                                </Style>
+                            </DataGrid.ColumnHeaderStyle>
+                            <DataGrid.RowStyle>
+                                <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                                    <Setter Property="MinHeight" Value="24" />
+                                    <Setter Property="Foreground" Value="{DynamicResource TextMuted}" />
+                                    <Setter Property="ToolTip" Value="{Binding TooltipText}" />
+                                </Style>
+                            </DataGrid.RowStyle>
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Header="管理" Width="Auto" MinWidth="42">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <CheckBox IsChecked="{Binding Enabled}" IsEnabled="False" HorizontalAlignment="Center"
+                                                      ToolTip="仅清单，不可勾选/管理" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="设备名称" Binding="{Binding Name}" Width="Auto" MinWidth="84" />
+                                <DataGridTextColumn Header="主机名 / FQDN" Binding="{Binding Hostname}" Width="Auto" MinWidth="110" />
+                                <DataGridTextColumn Header="IP" Binding="{Binding LastIp}" Width="Auto" MinWidth="100" />
+                                <DataGridTextColumn Header="MAC" Binding="{Binding Mac}" Width="Auto" MinWidth="120" />
+                                <DataGridTextColumn Header="开放服务" Binding="{Binding ServicesText}" Width="Auto" MinWidth="90" />
+                                <DataGridTextColumn Header="系统 / Banner" Binding="{Binding SystemText}" Width="Auto" MinWidth="110" />
+                                <DataGridTextColumn Header="状态" Binding="{Binding InventoryStatusText}" Width="Auto" MinWidth="70" />
+                                <DataGridTextColumn Header="发现时间" Binding="{Binding LastSeen}" Width="Auto" MinWidth="130" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <!-- 扫描中覆盖层：立即出现，转圈动画 -->
+                        <Grid Background="{DynamicResource Surface}" Opacity="0.96"
+                              Visibility="{Binding InventoryOverlayVisible, Converter={StaticResource BoolToVis}}">
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <local:ScanningSpinner HorizontalAlignment="Center" />
+                                <TextBlock Text="正在扫描局域网设备…" Foreground="{DynamicResource TextMuted}"
+                                           HorizontalAlignment="Center" Margin="0,12,0,0" />
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>

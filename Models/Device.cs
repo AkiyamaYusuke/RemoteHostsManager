@@ -12,6 +12,9 @@ namespace RemoteHosts
         public string Name = "";
         public string Hostname = "";
 
+        // true = 只出现在「局域网设备清单」里的只读条目，不持久化、不参与管理
+        public bool InventoryOnly = false;
+
         // hosts 文件里的别名（设备级，与 SSH 用户无关）
         public string Extra = "";
 

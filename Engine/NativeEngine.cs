@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -13,6 +14,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace RemoteHosts
 {
@@ -416,12 +418,22 @@ namespace RemoteHosts
 
         private static List<string> MdnsQuery(string name)
         {
-            var ips = UdpQuery("224.0.0.251", 5353, name, true, 900);
+            return MdnsQuery(name, 900);
+        }
+
+        private static List<string> MdnsQuery(string name, int timeoutMs)
+        {
+            var ips = UdpQuery("224.0.0.251", 5353, name, true, timeoutMs);
             if (ips.Count > 0) return ips;
-            return MdnsMulticast(name);
+            return MdnsMulticast(name, timeoutMs);
         }
 
         private static List<string> MdnsMulticast(string name)
+        {
+            return MdnsMulticast(name, 900);
+        }
+
+        private static List<string> MdnsMulticast(string name, int timeoutMs)
         {
             var result = new List<string>();
             try
@@ -440,10 +452,10 @@ namespace RemoteHosts
 
                     byte[] q = BuildQuery(name, 1, 1);
                     udp.Send(q, q.Length, "224.0.0.251", 5353);
-                    udp.Client.ReceiveTimeout = 900;
+                    udp.Client.ReceiveTimeout = timeoutMs;
 
                     var ep = new IPEndPoint(IPAddress.Any, 0);
-                    DateTime deadline = DateTime.UtcNow.AddMilliseconds(900);
+                    DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
                     while (DateTime.UtcNow < deadline)
                     {
                         try
@@ -815,9 +827,34 @@ namespace RemoteHosts
         }
 
         // ---------------- 发现 ----------------
-        public static string DiscoverLines()
+        private static readonly int[] ProbePorts = { 22, 445, 139, 3389, 5900, 5985, 5986 };
+        private const int ScanPortTimeoutMs = 400;
+        private static readonly object MdnsLock = new object();
+
+        private static bool ProbePort(string ip, int port)
         {
-            var self = LocalIPv4s();
+            if (PortOpen(ip, port, ScanPortTimeoutMs)) return true;
+
+            // SSH/RDP 是核心管理端口，失败后再试一次，避免偶发 SYN 超时导致
+            // 刷新时把已存在的 22/3389 误判为关闭；可选端口只试一次以加速。
+            if (port != 22 && port != 3389) return false;
+            Thread.Sleep(30);
+            return PortOpen(ip, port, ScanPortTimeoutMs);
+        }
+
+        private static List<int> OpenProbePorts(string ip)
+        {
+            // 端口并行探测：关闭的端口要等超时+重试，串行会让一台手机拖慢整个扫描
+            var open = new ConcurrentBag<int>();
+            Parallel.ForEach(ProbePorts,
+                new ParallelOptions { MaxDegreeOfParallelism = ProbePorts.Length },
+                p => { if (ProbePort(ip, p)) open.Add(p); });
+            return open.OrderBy(x => x).ToList();
+        }
+
+        // 向本机各网段的 /24 发一个空 UDP 包，触发 ARP/邻居表填充
+        private static void PrimeArp(List<string> self)
+        {
             var nets = new List<string>();
             foreach (string ip in self)
             {
@@ -829,67 +866,171 @@ namespace RemoteHosts
                 }
             }
 
-            foreach (string net in nets)
+            // 复用同一个 UDP socket，避免每个 IP 新建/销毁 socket（这是扫描慢的主因之一）
+            try
             {
-                for (int i = 1; i <= 254; i++)
+                using (var u = new UdpClient())
                 {
-                    string t = net + "." + i;
-                    if (self.Contains(t)) continue;
-                    try
+                    byte[] payload = new byte[] { 0 };
+                    foreach (string net in nets)
                     {
-                        using (var u = new UdpClient())
+                        for (int i = 1; i <= 254; i++)
                         {
-                            u.Send(new byte[] { 0 }, 1, t, 9);
+                            string t = net + "." + i;
+                            if (self.Contains(t)) continue;
+                            try { u.Send(payload, 1, t, 9); } catch { }
                         }
                     }
-                    catch { }
                 }
             }
-            Thread.Sleep(900);
+            catch { }
+            Thread.Sleep(500);
+        }
 
-            var arp = ReadArp();
-            var sb = new StringBuilder();
+        private static bool SkipArpHost(string ip, string mac, List<string> self)
+        {
+            if (self.Contains(ip)) return true;
+            if (ip.StartsWith("224.") || ip.StartsWith("239.") || ip.StartsWith("255.")) return true;
+            if (ip.StartsWith("127.") || ip.StartsWith("0.")) return true;
+            if (ip.StartsWith("169.254.") || ip.StartsWith("198.18.")) return true;
+            if (ip.EndsWith(".255") || ip.EndsWith(".0")) return true;       // 广播/网络地址
+            if (string.Equals(mac, "FF-FF-FF-FF-FF-FF", StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
 
-            foreach (var kv in arp)
+        private static void ResolveNames(string ip, out string name, out string fqdn)
+        {
+            name = NbtName(ip);
+            fqdn = "";
+            if (!string.IsNullOrEmpty(name))
             {
-                string ip = kv.Key;
-                string mac = kv.Value;
-                if (self.Contains(ip)) continue;
-                if (ip.StartsWith("224.") || ip.StartsWith("239.") || ip.StartsWith("255.")) continue;
-
-                var ports = new List<int>();
-                foreach (int p in new int[] { 22, 445, 139, 3389, 5900, 5985, 5986 })
+                string cand = name.ToLowerInvariant() + ".local";
+                // MdnsMulticast 会绑定 5353；并发扫描时串行化，避免互相抢端口
+                lock (MdnsLock)
                 {
-                    if (PortOpen(ip, p, 300)) ports.Add(p);
+                    // 扫描取名只等 350ms，避免每台设备被 mDNS 拖住近 2 秒
+                    if (MdnsQuery(cand, 350).Any(x => x == ip)) fqdn = cand;
                 }
-                if (ports.Count == 0) continue;
-
-                string name = NbtName(ip);
-                string fqdn = "";
-                if (!string.IsNullOrEmpty(name))
+            }
+            if (string.IsNullOrEmpty(fqdn))
+            {
+                string rev = ReverseDns(ip, 1200);
+                if (!string.IsNullOrEmpty(rev))
                 {
-                    string cand = name.ToLowerInvariant() + ".local";
-                    if (MdnsQuery(cand).Any(x => x == ip)) fqdn = cand;
+                    fqdn = rev;
+                    if (string.IsNullOrEmpty(name)) name = rev.Split('.')[0];
                 }
-                if (string.IsNullOrEmpty(fqdn))
+            }
+            if (string.IsNullOrEmpty(name)) name = "设备 " + ip;
+        }
+
+        // 反向 DNS 限时：手机/无 PTR 的设备可能让系统 DNS 等 5~7 秒
+        private static string ReverseDns(string ip, int timeoutMs)
+        {
+            try
+            {
+                Task<string> task = Task.Run(delegate
                 {
                     try
                     {
                         IPHostEntry h = Dns.GetHostEntry(ip);
-                        if (h != null && !string.IsNullOrEmpty(h.HostName))
-                        {
-                            fqdn = h.HostName;
-                            if (string.IsNullOrEmpty(name)) name = h.HostName.Split('.')[0];
-                        }
+                        return h == null ? "" : h.HostName;
                     }
-                    catch { }
-                }
-                if (string.IsNullOrEmpty(name)) name = "设备 " + ip;
-
-                sb.AppendLine(name + "\t" + fqdn + "\t" + ip + "\t" +
-                    string.Join(",", ports.Select(x => x.ToString()).ToArray()) + "\t" + mac);
+                    catch { return ""; }
+                });
+                if (task.Wait(timeoutMs)) return task.Result ?? "";
             }
-            return sb.ToString();
+            catch { }
+            return "";
+        }
+
+        private static string IpSortKey(string ip)
+        {
+            IPAddress a;
+            if (IPAddress.TryParse(ip, out a))
+            {
+                byte[] b = a.GetAddressBytes();
+                if (b.Length == 4)
+                    return string.Format("{0:D3}.{1:D3}.{2:D3}.{3:D3}", b[0], b[1], b[2], b[3]);
+            }
+            return ip ?? "";
+        }
+
+        // 常规扫描：只返回至少开放一个远程管理端口的设备
+        public static string DiscoverLines()
+        {
+            return DiscoverLines(null);
+        }
+
+        public static string DiscoverLines(IProgress<string> progress)
+        {
+            var self = LocalIPv4s();
+            PrimeArp(self);
+
+            var arp = ReadArp();
+            var results = new ConcurrentBag<string>();
+
+            Parallel.ForEach(arp, new ParallelOptions { MaxDegreeOfParallelism = 24 }, kv =>
+            {
+                string ip = kv.Key;
+                string mac = kv.Value;
+                if (SkipArpHost(ip, mac, self)) return;
+
+                var ports = OpenProbePorts(ip);
+                if (ports.Count == 0) return;
+
+                string name, fqdn;
+                ResolveNames(ip, out name, out fqdn);
+
+                string line = name + "\t" + fqdn + "\t" + ip + "\t" +
+                    string.Join(",", ports.Select(x => x.ToString()).ToArray()) + "\t" + mac;
+                results.Add(line);
+                if (progress != null)
+                {
+                    try { progress.Report(line); } catch { }
+                }
+            });
+
+            return string.Join("\r\n", results.OrderBy(l => IpSortKey(l.Split('\t')[2])).ToArray());
+        }
+
+        // 设备清单：只读 ARP/邻居表，包含没有任何管理端口的设备（手机/平板等）。
+        // 输出：name \t fqdn \t ip \t ports \t mac \t sshBanner
+        public static string InventoryLines()
+        {
+            return InventoryLines(null);
+        }
+
+        public static string InventoryLines(IProgress<string> progress)
+        {
+            var self = LocalIPv4s();
+            PrimeArp(self);
+
+            var arp = ReadArp();
+            var results = new ConcurrentBag<string>();
+
+            Parallel.ForEach(arp, new ParallelOptions { MaxDegreeOfParallelism = 24 }, kv =>
+            {
+                string ip = kv.Key;
+                string mac = kv.Value;
+                if (SkipArpHost(ip, mac, self)) return;
+
+                var ports = OpenProbePorts(ip);
+
+                string name, fqdn;
+                ResolveNames(ip, out name, out fqdn);
+                string banner = ports.Contains(22) ? SshBanner(ip) : "";
+
+                string line = name + "\t" + fqdn + "\t" + ip + "\t" +
+                    string.Join(",", ports.Select(x => x.ToString()).ToArray()) + "\t" + mac + "\t" + banner;
+                results.Add(line);
+                if (progress != null)
+                {
+                    try { progress.Report(line); } catch { }
+                }
+            });
+
+            return string.Join("\r\n", results.OrderBy(l => IpSortKey(l.Split('\t')[2])).ToArray());
         }
 
         // ---------------- 通用 ----------------
@@ -1002,23 +1143,96 @@ namespace RemoteHosts
             return map;
         }
 
+        // 直接发 NetBIOS 名称查询（NBSTAT, UDP 137）。
+        // nbtstat.exe 在部分机器上要等 9~13 秒，这里 500ms 超时，失败就交给反向 DNS。
         private static string NbtName(string ip)
         {
             try
             {
-                var psi = new ProcessStartInfo("nbtstat.exe", "-A " + ip);
-                psi.UseShellExecute = false;
-                psi.CreateNoWindow = true;
-                psi.RedirectStandardOutput = true;
-                using (Process p = Process.Start(psi))
+                byte[] query = BuildNbstatQuery();
+                using (var udp = new UdpClient())
                 {
-                    string o = p.StandardOutput.ReadToEnd();
-                    p.WaitForExit();
-                    Match m = Regex.Match(o, @"^\s*(\S{1,15})\s+<00>\s+UNIQUE", RegexOptions.Multiline);
-                    if (m.Success) return m.Groups[1].Value;
+                    udp.Client.ReceiveTimeout = 500;
+                    udp.Send(query, query.Length, ip, 137);
+
+                    var ep = new IPEndPoint(IPAddress.Any, 0);
+                    try
+                    {
+                        byte[] resp = udp.Receive(ref ep);
+                        return ParseNbstat(resp);
+                    }
+                    catch { }
                 }
             }
             catch { }
+            return "";
+        }
+
+        private static byte[] BuildNbstatQuery()
+        {
+            byte[] q = new byte[50];
+            int tid = Environment.TickCount & 0xFFFF;
+            q[0] = (byte)(tid >> 8);
+            q[1] = (byte)tid;
+            q[5] = 1;                      // QDCOUNT = 1
+            q[12] = 32;                    // 编码后的 NetBIOS 名长度
+
+            byte[] raw = new byte[16];
+            raw[0] = (byte)'*';            // 通配：查询该节点的所有名称
+            int p = 13;
+            foreach (byte b in raw)
+            {
+                q[p++] = (byte)('A' + ((b >> 4) & 0x0F));
+                q[p++] = (byte)('A' + (b & 0x0F));
+            }
+            q[p++] = 0;                    // 根标签
+            q[p++] = 0x00; q[p++] = 0x21;  // QTYPE = NBSTAT
+            q[p++] = 0x00; q[p++] = 0x01;  // QCLASS = IN
+            return q;
+        }
+
+        private static string ParseNbstat(byte[] resp)
+        {
+            if (resp == null || resp.Length < 12) return "";
+            int flags = (resp[2] << 8) | resp[3];
+            if ((flags & 0x8000) == 0) return ""; // 不是响应
+
+            int qd = (resp[4] << 8) | resp[5];
+            int an = (resp[6] << 8) | resp[7];
+            int pos = 12;
+
+            for (int i = 0; i < qd; i++)
+            {
+                pos = SkipDnsName(resp, pos) + 4;
+                if (pos > resp.Length) return "";
+            }
+
+            for (int i = 0; i < an; i++)
+            {
+                pos = SkipDnsName(resp, pos);
+                if (pos + 10 > resp.Length) return "";
+                int type = (resp[pos] << 8) | resp[pos + 1]; pos += 2;
+                pos += 2;                 // class
+                pos += 4;                 // ttl
+                int rdlen = (resp[pos] << 8) | resp[pos + 1]; pos += 2;
+                if (pos + rdlen > resp.Length) return "";
+
+                if (type == 0x0021 && rdlen >= 1)
+                {
+                    int count = resp[pos];
+                    int q = pos + 1;
+                    for (int n = 0; n < count && q + 17 < resp.Length; n++)
+                    {
+                        string name = Encoding.ASCII.GetString(resp, q, 15).TrimEnd(' ', '\0');
+                        int suffix = resp[q + 15];
+                        int nflags = (resp[q + 16] << 8) | resp[q + 17];
+                        if (suffix == 0 && (nflags & 0x8000) == 0 && name.Length > 0)
+                            return name;
+                        q += 18;
+                    }
+                }
+                pos += rdlen;
+            }
             return "";
         }
 

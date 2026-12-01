@@ -19,12 +19,7 @@ namespace RemoteHosts
             DispatcherUnhandledException += delegate(object s, DispatcherUnhandledExceptionEventArgs e)
             {
                 try { NativeEngine.Log("未处理异常：" + e.Exception); } catch { }
-                try
-                {
-                    MessageBox.Show("程序发生错误：\n" + e.Exception.Message, "Remote Hosts Manager",
-                        MessageBoxButton.OK, MessageBoxImage.Error);
-                }
-                catch { }
+                ShowThemedMessage("程序发生错误：\n" + e.Exception.Message, MessageDialogKind.Error);
                 e.Handled = false;
             };
         }
@@ -62,16 +57,15 @@ namespace RemoteHosts
                 {
                     NativeEngine.UnregisterTask();
                     new WindowsInstaller().UninstallForExit();
-                    MessageBox.Show(
+                    ShowThemedMessage(
                         "Remote Hosts Manager 已卸载。\r\n\r\n程序文件会在退出后自动删除；" +
                         "设备数据与设置保留在 %LOCALAPPDATA%\\RemoteHostsManager。",
-                        "Remote Hosts Manager", MessageBoxButton.OK, MessageBoxImage.Information);
+                        MessageDialogKind.Info);
                 }
                 catch (Exception ex)
                 {
                     code = 1;
-                    MessageBox.Show("卸载失败：\r\n" + ex.Message,
-                        "Remote Hosts Manager", MessageBoxButton.OK, MessageBoxImage.Error);
+                    ShowThemedMessage("卸载失败：\r\n" + ex.Message, MessageDialogKind.Error);
                 }
                 Shutdown(code);
                 return;
@@ -111,8 +105,7 @@ namespace RemoteHosts
                     bool started = PrivilegedOperations.StartElevated("--installer");
                     if (!started)
                     {
-                        MessageBox.Show("安装需要管理员权限，已取消。",
-                            "Remote Hosts Manager", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        ShowThemedMessage("安装需要管理员权限，已取消。", MessageDialogKind.Info);
                     }
                     Shutdown(started ? 0 : 1);
                     return;
@@ -129,6 +122,25 @@ namespace RemoteHosts
                 Window w = new MainWindow();
                 Application.Current.MainWindow = w;
                 w.Show();
+            }
+        }
+
+        // 统一使用项目内主题化对话框；只有它自身加载失败时才退回系统 MessageBox
+        private static void ShowThemedMessage(string message, MessageDialogKind kind)
+        {
+            try
+            {
+                Window owner = Application.Current == null ? null : Application.Current.MainWindow;
+                MessageDialogWindow.Show(owner, message, "Remote Hosts Manager", kind, false);
+            }
+            catch
+            {
+                try
+                {
+                    MessageBox.Show(message, "Remote Hosts Manager", MessageBoxButton.OK,
+                        kind == MessageDialogKind.Error ? MessageBoxImage.Error : MessageBoxImage.Information);
+                }
+                catch { }
             }
         }
 

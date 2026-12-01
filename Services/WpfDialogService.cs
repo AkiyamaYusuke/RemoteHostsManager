@@ -37,18 +37,44 @@ namespace RemoteHosts
 
         public void ShowMessage(string message)
         {
-            MessageBox.Show(_owner, message, "Remote Hosts Manager", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageDialogWindow.Show(_owner, message, "Remote Hosts Manager", MessageDialogKind.Info, false);
         }
 
         public void ShowError(string message)
         {
-            MessageBox.Show(_owner, message, "Remote Hosts Manager", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageDialogWindow.Show(_owner, message, "Remote Hosts Manager", MessageDialogKind.Error, false);
         }
 
         public bool Confirm(string message)
         {
-            return MessageBox.Show(_owner, message, "Remote Hosts Manager",
-                MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK;
+            return MessageDialogWindow.Show(_owner, message, "Remote Hosts Manager", MessageDialogKind.Question, true);
+        }
+
+        public IScanProgress ShowScanProgress(string title, string status)
+        {
+            var w = new ScanProgressWindow();
+            if (_owner != null && _owner.IsVisible)
+            {
+                w.Owner = _owner;
+                w.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            else
+            {
+                w.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            }
+            w.Configure(title, status);
+            if (_owner != null) _owner.IsEnabled = false;
+            w.Closed += delegate { if (_owner != null) _owner.IsEnabled = true; };
+            try
+            {
+                w.Show();
+            }
+            catch
+            {
+                if (_owner != null) _owner.IsEnabled = true;
+                throw;
+            }
+            return w;
         }
     }
 }

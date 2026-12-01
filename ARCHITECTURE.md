@@ -18,9 +18,11 @@ RemoteHostsManager/
 │  ├─ AccountEditWindow.xaml  编辑 SSH 用户（用户级字段）
 │  ├─ DeviceDetailsWindow.xaml 设备详情
 │  ├─ SettingsWindow.xaml     主题、计划任务、手动操作
-│  └─ InstallWindow.xaml      首次运行/更新时的安装界面
+│  ├─ InstallWindow.xaml      首次运行/更新时的安装界面
+│  ├─ MessageDialogWindow.xaml 主题化提示/错误/确认对话框（替代 MessageBox）
+│  └─ FolderPickerWindow.xaml 主题化文件夹选择器（替代 FolderBrowserDialog）
 ├─ ViewModels/                视图模型层
-│  ├─ MainViewModel.cs        状态、命令、校验、扫描、任务管理
+│  ├─ MainViewModel.cs        状态、命令、校验、扫描（新增/刷新）、设备清单、任务管理
 │  ├─ DeviceViewModel.cs      一台设备（设备级字段 + 用户列表）
 │  ├─ SshAccountViewModel.cs  设备上的一个 SSH 用户（表格子行）
 │  ├─ DeviceEditViewModel.cs  设备编辑
@@ -37,8 +39,9 @@ RemoteHostsManager/
 │  ├─ IEngine.cs / NativeEngineService.cs
 │  ├─ IInstaller.cs / WindowsInstaller.cs  安装、快捷方式、卸载注册项
 │  ├─ IDialogService.cs / WpfDialogService.cs
-├─ Engine/NativeEngine.cs     hosts 更新（按设备）、名称解析（mDNS/DNS/LLMNR）、
-│                             计划任务（COM）、SSH 别名与探测、扫描、用户枚举、详情
+├─ Engine/NativeEngine.cs     hosts 更新（按设备）、名称解析（mDNS/DNS/LLMNR/NBNS）、
+│                             计划任务（COM）、SSH 别名与探测、扫描/刷新、
+│                             只读设备清单（ARP/邻居表，含无管理端口的手机等）、用户枚举、详情
 ├─ Storage/DeviceStore.cs     devices.tsv v2 读写、旧格式迁移、别名规范化
 ├─ Common/                    ObservableObject、RelayCommand、AppPaths、ThemeManager
 ├─ Converters/                状态 → 颜色
@@ -100,6 +103,20 @@ U  <user> <alias> <sshAuth> <sshErr>
 - hosts 更新按设备进行：一次解析、别名取设备级 `Extra`、只写一行。
 - SSH 连接使用当前用户行的 `User` + `Alias` 写 `~/.ssh/config` 受管块。
 - 删除设备会连同其全部用户一起移除；右键用户行可只删除单个用户。
+
+## 扫描与设备清单
+
+- **常规扫描**（`NativeEngine.DiscoverLines`）并行探测 ARP/邻居表中的主机，只返回至少开放一个
+  管理端口（22/445/139/3389/5900/5985/5986）的设备；已在列表中的设备不重复添加，而是刷新
+  `LastIp` / `Mac` / `Services` / `LastSeen`，提示「新增 X 台 / 刷新 Y 台」。
+- 扫描在后台线程执行，MainViewModel 用 `async/await` + `IProgress<string>` 接收增量结果；
+  扫描进度窗立即出现，完成后原地显示结果。
+- `PrimeArp` 复用单个 UDP socket 触发 ARP；NetBIOS 查询走 UDP 137（500ms）；反向 DNS 限时 1.2 秒；
+  扫描取名 mDNS 限时 350ms；22/3389 失败重试一次，其余端口只试一次。
+- **设备清单**（`NativeEngine.InventoryLines`）只读 ARP/邻居表，包含没有任何管理端口的设备
+  （手机、平板、路由器等）以及已管理设备（标记「已管理」仅展示）；只存在于
+  `MainViewModel.Inventory`，不写入 `devices.tsv`，勾选框禁用，不参与 hosts / SSH / 删除等管理操作。
+  扫描时第一台设备出现后隐藏覆盖层，后续设备逐台追加。
 
 ## 启动参数
 

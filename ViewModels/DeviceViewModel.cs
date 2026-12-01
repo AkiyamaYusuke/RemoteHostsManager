@@ -23,6 +23,33 @@ namespace RemoteHosts
         public Device Model { get; private set; }
         public ObservableCollection<SshAccountViewModel> Users { get; private set; }
 
+        // 设备清单里的只读条目：勾选框禁用，不参与 hosts/SSH/删除等管理操作
+        public bool IsManaged { get { return !Model.InventoryOnly; } }
+
+        public string InventoryStatusText
+        {
+            get
+            {
+                if (!Model.InventoryOnly) return "可管理";
+                if (Model.LastResult == "已管理") return "已管理";
+                return string.IsNullOrWhiteSpace(Model.Services) ? "不可管理" : "可添加";
+            }
+        }
+
+        public string ServicesText
+        {
+            get { return string.IsNullOrWhiteSpace(Model.Services) ? "—" : Model.Services; }
+        }
+
+        public string SystemText
+        {
+            get
+            {
+                string s = OsText();
+                return string.IsNullOrWhiteSpace(s) ? "—" : s;
+            }
+        }
+
         // -------- 设备级可编辑 --------
         public bool Enabled
         {
@@ -88,6 +115,8 @@ namespace RemoteHosts
         // -------- 设备级只读 --------
         public string LastIp { get { return Model.LastIp; } }
         public string LastResult { get { return Model.LastResult; } }
+        public string Mac { get { return Model.Mac; } }
+        public string LastSeen { get { return Model.LastSeen; } }
 
         public string ResultText
         {
@@ -136,9 +165,11 @@ namespace RemoteHosts
                 sb.AppendLine("主机名: " + Model.Hostname);
                 if (!string.IsNullOrWhiteSpace(Model.LastIp)) sb.AppendLine("IP: " + Model.LastIp);
                 if (!string.IsNullOrWhiteSpace(Model.Extra)) sb.AppendLine("别名: " + Model.Extra);
-                if (!string.IsNullOrWhiteSpace(Model.LastResult)) sb.AppendLine("hosts 更新: " + ResultText);
+                if (Model.InventoryOnly) sb.AppendLine("状态: " + InventoryStatusText);
+                else if (!string.IsNullOrWhiteSpace(Model.LastResult)) sb.AppendLine("hosts 更新: " + ResultText);
                 if (!string.IsNullOrWhiteSpace(Model.LastSeen)) sb.AppendLine("最近更新: " + Model.LastSeen);
-                sb.AppendLine("SSH 用户: " + string.Join(", ", Model.Accounts.Select(a => a.User).ToArray()));
+                if (!Model.InventoryOnly)
+                    sb.AppendLine("SSH 用户: " + string.Join(", ", Model.Accounts.Select(a => a.User).ToArray()));
                 return sb.ToString().TrimEnd();
             }
         }
@@ -164,8 +195,14 @@ namespace RemoteHosts
             Raise("ResultText");
             Raise("LastIp");
             Raise("LastResult");
+            Raise("Mac");
+            Raise("LastSeen");
             Raise("DetailText");
             Raise("TooltipText");
+            Raise("IsManaged");
+            Raise("InventoryStatusText");
+            Raise("ServicesText");
+            Raise("SystemText");
             foreach (SshAccountViewModel a in Users) a.RaiseAll();
         }
 

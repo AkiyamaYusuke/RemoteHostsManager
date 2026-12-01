@@ -23,14 +23,8 @@ namespace RemoteHosts
             InstallerViewModel vm = DataContext as InstallerViewModel;
             if (vm == null) return;
 
-            using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
-            {
-                dlg.Description = "选择安装目录";
-                dlg.ShowNewFolderButton = true;
-                if (!string.IsNullOrWhiteSpace(vm.InstallDir)) dlg.SelectedPath = vm.InstallDir;
-                if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                    vm.InstallDir = dlg.SelectedPath;
-            }
+            string picked = FolderPickerWindow.Pick(this, vm.InstallDir);
+            if (!string.IsNullOrEmpty(picked)) vm.InstallDir = picked;
         }
 
         private void Cancel_Click(object sender, RoutedEventArgs e)

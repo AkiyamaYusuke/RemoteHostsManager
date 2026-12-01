@@ -43,7 +43,6 @@
 
   <ItemGroup>
     <Reference Include="Microsoft.CSharp" />
-    <Reference Include="System.Windows.Forms" />
     <Resource Include="assets\app.ico" />
   </ItemGroup>
 
